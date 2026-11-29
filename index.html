@@ -96,6 +96,11 @@ main{max-width:980px;margin:0 auto;padding:14px 14px 0;display:flex;flex-directi
 .tone h3{margin:0;font-size:18px;font-weight:400;color:var(--ink2)}
 .sayings .btn.say{font-size:18px;text-align:left;line-height:1.2;padding:8px 12px;min-height:44px}
 .status{font-size:clamp(23px,3.4vw,30px);color:var(--deep);text-align:center;line-height:1.2;margin:4px 0}
+.now{border:2px solid var(--deep);border-radius:8px;background:var(--fill);padding:6px 12px 10px;display:flex;flex-direction:column;gap:6px}
+.now h2{margin:0;font-size:17px;font-weight:400;color:var(--ink2)}
+.nrow{display:flex;align-items:center;gap:10px}.nrow .roleicon{flex:none}
+.nrow p{margin:0;font-size:20px;line-height:1.2}
+.nrow p span{display:block;font-size:16px;color:var(--ink2)}
 .guide{border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:4px}
 .guide h1{font-size:clamp(23px,3.4vw,32px);line-height:1.2}
 .guide.act{background:var(--deep);color:#fff}
@@ -3773,7 +3778,7 @@ var qrcode = function() {
         case 'live1': case 'live2': return [living()];
         case 'extra': return paperTime() || E.costs(G, me).free ? [show(U.eventPaper(G))] : [living(), show(U.eventPaper(G))];
         case 'paint': return painting();
-        case 'sale': return [living(), show('', firm ? `${firm} verkauft gerade.` : jobless)];
+        case 'sale': return [living(), show('', firm ? '' : jobless)];
         case 'news': return paperTime() || E.costs(G, me).free ? [show(U.newsPaper(G))] : [living(), show(U.newsPaper(G))];
         case 'demand': {
           if (!firm) return [show(ads() + wages(), jobless)];
@@ -3789,7 +3794,7 @@ var qrcode = function() {
         }
         case 'wages': {
           if (!firm) return [show(ads() + wages(), jobless)];
-          return [show(ads() + wages(me.firm), `${firm} entscheidet über Löhne und Kündigungen.`)];
+          return [show(ads() + wages(me.firm), me.demand ? `${firm} prüft deine Forderung: ${eur(me.demand)}.` : `${firm} entscheidet über deinen Lohn.`)];
         }
         case 'apply': {
           const open = G.ads.filter(a => a.firm !== me.firm && E.firmAlive(G, a.firm));
@@ -4038,7 +4043,7 @@ var qrcode = function() {
             if (a.firm === fid) lines.push(`${w.id} bewirbt sich bei euch.`);
             else if (w.firm === fid) lines.push(`${w.id} bewirbt sich bei ${E.firmName(a.firm)}.`);
           });
-          return [show(`${list(lines)}${crew()}`, 'Arbeiterteams bewerben sich gerade.')];
+          return [show(`${list(lines)}${crew()}`)];
         }
         case 'hire': {
           const apps = Object.keys(G.apps).filter(id => G.apps[id].firm === fid).sort();
@@ -4068,6 +4073,60 @@ var qrcode = function() {
     // Löhne der anderen Firmen: für alle sichtbar
     const wages = own => U.wageBoard(view.G, own);
     const ads = () => U.adBoard(view.G);
+
+    /* ---------- Warten ---------- */
+    // Wer nichts tun kann, erfährt, was die anderen gerade machen und wie weit sie sind
+    function happening() {
+      const { G } = view;
+      const workers = E.alive(G);
+      const bosses = Object.values(G.teams).filter(t => t.role === 'f' && !t.out);
+      const has = key => t => E.decided(G, t.id, key) !== undefined;
+      const count = (list, test) => {
+        const n = list.filter(test).length;
+        return !list.length ? '' : n === list.length ? 'Alle sind fertig.' : `${n} von ${list.length} Teams fertig`;
+      };
+      const row = (role, text, progress) => ({ role, text, progress: progress || '' });
+      const W = (text, progress) => row('w', `Die Arbeiterteams ${text}`, progress);
+      const F = (text, progress) => row('f', `Die Unternehmerteams ${text}`, progress);
+      const living = () => count(workers, t => E.costs(G, t).free || has('living')(t));
+      const staffed = bosses.filter(b => E.employees(G, b.firm).length);
+      switch (G.step) {
+        case 'event': return [row('', 'Das Glücksrad wählt ein Arbeiterteam aus.')];
+        case 'live1': return [W('wählen und zahlen ihre Lebenskosten.', living()), F('warten. Gleich beginnt die Produktion.')];
+        case 'live2': return [W('wählen und zahlen ihre Lebenskosten.', living()), F('warten. Gleich beginnt die Verhandlung.')];
+        case 'extra': return [W('lesen das Extrablatt und zahlen ihre Lebenskosten.', living()), F('lesen das Extrablatt.')];
+        case 'news': return [W('lesen die Zeitung und zahlen ihre Lebenskosten.', living()), F('lesen die Zeitung.')];
+        case 'paint': {
+          const hearts = workers.reduce((n, t) => n + t.round.hearts, 0);
+          return [W('malen Herzen.', `${hearts} ${hearts === 1 ? 'Herz' : 'Herzen'} abgegeben`),
+            F(G.round < G.settings.rounds ? 'schreiben Stellen aus und schicken Sprüche.' : 'schicken ihren Teams Sprüche.')];
+        }
+        case 'sale': return [W('wählen und zahlen ihre Lebenskosten.', living()),
+          F('verkaufen Herzen und kaufen leere Streifen.', count(bosses, b => (!E.painted(G.firms[b.firm]).length || has('sell')(b)) && has('buy')(b)))];
+        case 'demand': return [W('überlegen, ob sie mehr Lohn fordern.', count(workers.filter(t => t.firm), has('demand'))), F('warten auf die Forderungen.')];
+        case 'wages': return [W('warten auf die Löhne.'), F('legen die Löhne fest und entscheiden über Kündigungen.', count(staffed, has('staff')))];
+        case 'apply': {
+          const can = workers.filter(t => G.ads.some(a => a.firm !== t.firm && E.firmAlive(G, a.firm)));
+          return [can.length ? W('entscheiden, ob sie sich bewerben.', count(can, has('apply'))) : row('w', 'Keine Firma sucht Leute für die Arbeiterteams.'), F('warten auf Bewerbungen.')];
+        }
+        case 'counter': return [W('warten auf die endgültigen Löhne.'), F('dürfen die Löhne noch einmal ändern.', count(staffed, has('staff')))];
+        case 'hire': {
+          const asked = bosses.filter(b => Object.values(G.apps).some(a => a.firm === b.firm));
+          return [W('warten auf Zusagen.'), asked.length ? F('sehen Bewerbungen durch und stellen ein.', count(asked, has('hire'))) : row('f', 'Es gibt keine Bewerbungen für die Unternehmerteams.')];
+        }
+        case 'confirm': {
+          const offered = workers.filter(t => { const a = G.apps[t.id]; return a && a.offer && E.firmAlive(G, a.firm); });
+          return [offered.length ? W('mit Angebot entscheiden: wechseln oder bleiben.', count(offered, has('confirm'))) : row('w', 'Kein Arbeiterteam hat ein Angebot.'), F('warten auf die Antworten.')];
+        }
+        default: return [];
+      }
+    }
+
+    function nowBox() {
+      const rows = happening();
+      if (!rows.length) return '';
+      return `<section class="now" data-key="now"><h2>Das passiert gerade</h2>${rows.map(r => `<div class="nrow" data-key="now${r.role || 'all'}">${r.role ? U.roleIcon(r.role, 44) : ''}<p>${r.text}${r.progress ? `<span>${r.progress}</span>` : ''}</p></div>`).join('')}</section>`;
+    }
 
     /* ---------- Rahmen ---------- */
     function header(hot) {
@@ -4099,7 +4158,12 @@ var qrcode = function() {
         : status ? `<h2 class="status" data-key="s:${esc(key)}">${esc(status)}</h2>` : '';
       const work = open.body ? `<section class="work${open.act && !open.open ? ' glow' : ''}${open.act && !open.open ? '' : ' open'}" data-key="work:${esc(key)}">${open.body}</section>` : '';
       const before = open.before ? `<nav class="sayrow" data-key="sayrow">${open.before}</nav>` : '';
-      return { html: before + top + work, stats: open.act ? open.stats || [] : [] };
+      // Nichts zu tun: sagen, was gerade passiert. Wer auf das eigene Team wartet, sieht zuerst den Vorschlag
+      const now = open.act ? '' : nowBox();
+      // Der eigene Streifen beim Zuschauen und eine gerade erst gelesene Zeitung stehen oben
+      const body0 = open.body || '';
+      const below = open.waiting || /^<div class="mystrip"/.test(body0) || (!status && /^<div class="paper"/.test(body0));
+      return { html: before + top + (below ? work + now : now + work), stats: open.act ? open.stats || [] : [] };
     }
 
     function lotteryScreen() {
